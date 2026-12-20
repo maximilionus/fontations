@@ -211,6 +211,7 @@ impl<T> Once<T> {
 pub(crate) struct Instance {
     state: Arc<LocatedState>,
     target: Target,
+    darkening_parameters: Option<[u16; 8]>,
 }
 
 impl Instance {
@@ -232,12 +233,21 @@ impl Instance {
         Self {
             state: Arc::new(LocatedState::new(context, styles, lazy_metrics)),
             target,
+            darkening_parameters: None,
         }
     }
 
     /// Creates an instance that hints for `target` using precomputed state.
-    pub fn from_state(state: Arc<LocatedState>, target: Target) -> Self {
-        Self { state, target }
+    pub fn from_state(
+        state: Arc<LocatedState>,
+        target: Target,
+        darkening_parameters: Option<[u16; 8]>,
+    ) -> Self {
+        Self {
+            state,
+            target,
+            darkening_parameters,
+        }
     }
 
     pub fn draw(
@@ -275,7 +285,13 @@ impl Instance {
             self.target,
             metrics.style_class().script.group,
         );
-        let hinted_metrics = super::hint::hint_outline(&mut outline, &metrics, &scale, Some(style));
+        let hinted_metrics = super::hint::hint_outline(
+            &mut outline,
+            &metrics,
+            &scale,
+            Some(style),
+            self.darkening_parameters.filter(|_| self.target.is_light()),
+        );
         let h_advance = outline.advance;
         let mut pp1x = 0;
         let mut pp2x = fixed_mul(h_advance, hinted_metrics.x_scale);

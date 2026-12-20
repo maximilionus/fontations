@@ -3,7 +3,7 @@
 mod hint;
 
 use super::{GlyphHMetrics, OutlinePen};
-pub(crate) use hint::{HintParams, HintState, HintingSink};
+pub(crate) use hint::{darkening_amount, HintParams, HintState, HintingSink};
 use read_fonts::{
     model::Error,
     ps::{
@@ -208,7 +208,12 @@ impl<'a> Outlines<'a> {
             font_matrix = None;
         }
         let hint_scale = scale_for_hinting(scale);
-        let hint_state = HintState::new(&private_dict.hint_params, hint_scale);
+        let hint_state = HintState::new(
+            &private_dict.hint_params,
+            hint_scale,
+            false,
+            [500, 400, 1000, 275, 1667, 275, 2333, 0],
+        );
         Ok(Subfont {
             is_cff2: self.is_cff2(),
             scale,

@@ -85,12 +85,19 @@ pub(crate) struct HintState {
     do_em_box_hints: bool,
     boost: Fixed,
     darken_y: Fixed,
+    darkening_parameters: [u16; 8],
     zones: [BlueZone; MAX_BLUE_ZONES],
     zone_count: usize,
 }
 
 impl HintState {
-    pub fn new(params: &HintParams, scale: Fixed) -> Self {
+    pub fn new(
+        params: &HintParams,
+        scale: Fixed,
+        stem_darkening: bool,
+        darkening_parameters: [u16; 8],
+    ) -> Self {
+        let darken_amount = darkening_amount(1000, darkening_parameters);
         let mut state = Self {
             scale,
             blue_scale: params.blue_scale,
@@ -100,12 +107,29 @@ impl HintState {
             suppress_overshoot: false,
             do_em_box_hints: false,
             boost: Fixed::ZERO,
-            darken_y: Fixed::ZERO,
+            // FreeType's default curve darkens a one-pixel stem by 0.275px.
+            // This is the per-edge amount, in character-space units.
+            darken_y: if stem_darkening && scale > Fixed::ZERO {
+                Fixed::from_f64(f64::from(darken_amount) / 2000.0) / scale
+            } else {
+                Fixed::ZERO
+            },
+            darkening_parameters,
             zones: [BlueZone::default(); MAX_BLUE_ZONES],
             zone_count: 0,
         };
         state.build_zones(params);
         state
+    }
+
+    fn darken_y_for_stem(&self, stem: &StemHint) -> Fixed {
+        if self.darken_y == Fixed::ZERO {
+            return Fixed::ZERO;
+        }
+        let width = ((stem.max - stem.min) * self.scale).abs().to_f64() * 1000.0;
+        let width = width.clamp(0.0, f64::from(u16::MAX)) as u16;
+        Fixed::from_f64(f64::from(darkening_amount(width, self.darkening_parameters)) / 2000.0)
+            / self.scale
     }
 
     fn zones(&self) -> &[BlueZone] {
@@ -324,6 +348,28 @@ impl HintState {
         }
         captured
     }
+}
+
+/// Evaluates FreeType's piecewise-linear stem-darkening curve, defined by
+/// four (width, amount) control-point pairs in thousandths of a pixel.
+pub(crate) fn darkening_amount(width: u16, parameters: [u16; 8]) -> u16 {
+    let points = [
+        (parameters[0], parameters[1]),
+        (parameters[2], parameters[3]),
+        (parameters[4], parameters[5]),
+        (parameters[6], parameters[7]),
+    ];
+    if width <= points[0].0 {
+        return points[0].1;
+    }
+    if width >= points[3].0 {
+        return points[3].1;
+    }
+    let pair = points.windows(2).find(|pair| width <= pair[1].0).unwrap();
+    let x = i32::from(width - pair[0].0);
+    let dx = i32::from(pair[1].0 - pair[0].0);
+    let dy = i32::from(pair[1].1) - i32::from(pair[0].1);
+    (i32::from(pair[0].1) + dy * x / dx) as u16
 }
 
 /// <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/pshints.h#L85>
@@ -746,7 +792,6 @@ impl HintMap {
         is_initial: bool,
     ) {
         let scale = state.scale;
-        let darken_y = Fixed::ZERO;
         if !is_initial {
             if let Some(initial_map) = &mut initial_map {
                 if !initial_map.is_valid {
@@ -791,6 +836,7 @@ impl HintMap {
                 continue;
             }
             let hint_ix = i as u8;
+            let darken_y = state.darken_y_for_stem(stem);
             let mut bottom = Hint::default();
             let mut top = Hint::default();
             bottom.setup(stem, hint_ix, origin, scale, darken_y, true);
@@ -829,6 +875,7 @@ impl HintMap {
                     continue;
                 }
                 let hint_ix = i as u8;
+                let darken_y = state.darken_y_for_stem(stem);
                 let mut bottom = Hint::default();
                 let mut top = Hint::default();
                 bottom.setup(stem, hint_ix, origin, scale, darken_y, true);
@@ -1134,7 +1181,12 @@ mod tests {
             blue_fuzz: Fixed::ZERO,
             ..Default::default()
         };
-        HintState::new(&params, Fixed::ONE / Fixed::from_i32(64))
+        HintState::new(
+            &params,
+            Fixed::ONE / Fixed::from_i32(64),
+            false,
+            [500, 400, 1000, 275, 1667, 275, 2333, 0],
+        )
     }
 
     #[test]

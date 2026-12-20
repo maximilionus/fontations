@@ -380,7 +380,13 @@ impl ScalerFont {
                     State::PostScript(hinter) => hinter,
                     _ => Default::default(),
                 };
-                hinter.reconfigure(cff, self.font().normalized_coords(), ppem);
+                hinter.reconfigure(
+                    cff,
+                    self.font().normalized_coords(),
+                    ppem,
+                    hinting.stem_darkening(),
+                    hinting.darkening_parameters(),
+                );
                 State::PostScript(hinter)
             }
             // The font keeps what the automatic hinter derives from it, so
@@ -388,6 +394,9 @@ impl ScalerFont {
             EngineChoice::Auto => State::Auto(autohint::Instance::from_state(
                 autohint::LocatedState::of_outlines(self.font(), *self.outlines.get()),
                 hinting.outline_target(),
+                hinting
+                    .autofitter_stem_darkening()
+                    .then_some(hinting.autofitter_darkening_parameters()),
             )),
             EngineChoice::None => State::Unhinted,
         };

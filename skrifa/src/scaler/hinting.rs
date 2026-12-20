@@ -2,6 +2,24 @@
 
 use crate::outline::{self, SmoothMode};
 
+fn valid_darkening_parameters(parameters: [u16; 8]) -> bool {
+    let pairs = [
+        (parameters[0], parameters[1]),
+        (parameters[2], parameters[3]),
+        (parameters[4], parameters[5]),
+        (parameters[6], parameters[7]),
+    ];
+    pairs[0].0 > 0
+        && pairs.windows(2).all(|pair| {
+            pair[0].0 < pair[1].0
+                && pair[0].1 >= pair[1].1
+                && i32::from(pair[0].1 - pair[1].1) < i32::from(pair[1].0 - pair[0].0)
+        })
+        && pairs
+            .iter()
+            .all(|(width, amount)| *width > 0 && *amount <= 500)
+}
+
 /// The rasterization target for a hinted outline.
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Default, Debug)]
 pub enum RasterTarget {
@@ -69,6 +87,10 @@ pub struct HintOptions {
     symmetric_rendering: bool,
     preserve_linear_metrics: bool,
     pedantic: bool,
+    stem_darkening: bool,
+    autofitter_stem_darkening: bool,
+    darkening_parameters: [u16; 8],
+    autofitter_darkening_parameters: [u16; 8],
 }
 
 impl Default for HintOptions {
@@ -111,14 +133,22 @@ impl HintOptions {
 
     /// Creates the defaults for a grayscale target that uses `engine`.
     fn with_engine(engine: EngineRequest) -> Self {
-        Self {
+        let options = Self {
             engine,
             target: RasterTarget::Normal,
             classic_cleartype: false,
             symmetric_rendering: true,
             preserve_linear_metrics: false,
             pedantic: false,
-        }
+            stem_darkening: false,
+            autofitter_stem_darkening: false,
+            darkening_parameters: [500, 400, 1000, 275, 1667, 275, 2333, 0],
+            autofitter_darkening_parameters: [500, 400, 1000, 275, 1667, 275, 2333, 0],
+        };
+        #[cfg(feature = "std")]
+        return options.from_freetype_properties();
+        #[cfg(not(feature = "std"))]
+        options
     }
 
     /// Sets the rasterization target.
@@ -191,6 +221,91 @@ impl HintOptions {
     /// Defaults to off.
     pub fn with_pedantic(self, pedantic: bool) -> Self {
         Self { pedantic, ..self }
+    }
+
+    /// Sets whether outline hinting darkens stems at small sizes.
+    ///
+    /// This affects automatic and PostScript hinting. It is disabled by
+    /// default. Automatic hinting applies darkening only in light mode.
+    pub fn with_stem_darkening(self, stem_darkening: bool) -> Self {
+        Self {
+            stem_darkening,
+            autofitter_stem_darkening: stem_darkening,
+            ..self
+        }
+    }
+
+    /// Sets the four stem-width and darkening-amount pairs, in thousandths
+    /// of a pixel, used by FreeType's piecewise-linear darkening curve.
+    /// Invalid control points leave the current parameters unchanged.
+    pub fn with_darkening_parameters(self, parameters: [u16; 8]) -> Self {
+        if valid_darkening_parameters(parameters) {
+            Self {
+                darkening_parameters: parameters,
+                autofitter_darkening_parameters: parameters,
+                ..self
+            }
+        } else {
+            self
+        }
+    }
+
+    /// Reads the stem-darkening setting from FreeType's `FREETYPE_PROPERTIES`
+    /// environment variable. Supports `no-stem-darkening` and
+    /// `darkening-parameters` for the `autofitter` and `cff` modules, which
+    /// are configured independently. A `no-stem-darkening` value of `0`
+    /// enables darkening.
+    #[cfg(feature = "std")]
+    pub fn from_freetype_properties(mut self) -> Self {
+        if let Ok(properties) = std::env::var("FREETYPE_PROPERTIES") {
+            for property in properties.split_whitespace() {
+                let Some((module, setting)) = property.split_once(':') else {
+                    continue;
+                };
+                let Some((name, value)) = setting.split_once('=') else {
+                    continue;
+                };
+                if matches!(module, "cff" | "autofitter") && name == "no-stem-darkening" {
+                    match value {
+                        "0" if module == "cff" => self.stem_darkening = true,
+                        "1" if module == "cff" => self.stem_darkening = false,
+                        "0" => self.autofitter_stem_darkening = true,
+                        "1" => self.autofitter_stem_darkening = false,
+                        _ => {}
+                    }
+                } else if matches!(module, "cff" | "autofitter") && name == "darkening-parameters" {
+                    let values: Option<Vec<u16>> =
+                        value.split(',').map(|x| x.parse().ok()).collect();
+                    if let Some(values) = values.filter(|values| values.len() == 8) {
+                        let parameters: [u16; 8] = values.try_into().unwrap();
+                        if valid_darkening_parameters(parameters) {
+                            if module == "cff" {
+                                self.darkening_parameters = parameters;
+                            } else {
+                                self.autofitter_darkening_parameters = parameters;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self
+    }
+
+    pub(super) fn stem_darkening(&self) -> bool {
+        self.stem_darkening
+    }
+
+    pub(super) fn darkening_parameters(&self) -> [u16; 8] {
+        self.darkening_parameters
+    }
+
+    pub(super) fn autofitter_stem_darkening(&self) -> bool {
+        self.autofitter_stem_darkening
+    }
+
+    pub(super) fn autofitter_darkening_parameters(&self) -> [u16; 8] {
+        self.autofitter_darkening_parameters
     }
 
     /// Returns the hinting engine.

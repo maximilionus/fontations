@@ -32,6 +32,8 @@ pub(super) struct PostScriptHinter {
     /// be read, which fails only its own glyphs.
     subfonts: Vec<Option<HintedSubfont>>,
     ppem: f32,
+    stem_darkening: bool,
+    darkening_parameters: [u16; 8],
 }
 
 /// A subfont and its hinting state at the size.
@@ -43,10 +45,22 @@ struct HintedSubfont {
 
 impl HintedSubfont {
     /// Reads subfont `index` at `coords` and sets up its hints for `ppem`.
-    fn new(cff: &CffFontRef<'_>, index: u16, coords: &[F2Dot14], ppem: f32) -> Result<Self, Error> {
+    fn new(
+        cff: &CffFontRef<'_>,
+        index: u16,
+        coords: &[F2Dot14],
+        ppem: f32,
+        stem_darkening: bool,
+        darkening_parameters: [u16; 8],
+    ) -> Result<Self, Error> {
         let (subfont, params) = cff.subfont_hinted(index, coords)?;
         let transform = cff.transform(&subfont, Some(ppem));
-        let hint_state = HintState::new(&hint_params(params), scale_for_hinting(transform.scale));
+        let hint_state = HintState::new(
+            &hint_params(params),
+            scale_for_hinting(transform.scale),
+            stem_darkening,
+            darkening_parameters,
+        );
         Ok(Self {
             subfont,
             transform,
@@ -57,13 +71,30 @@ impl HintedSubfont {
 
 impl PostScriptHinter {
     /// Reads the first subfonts at the font's location and `ppem`.
-    pub(super) fn reconfigure(&mut self, cff: &CffFontRef<'_>, coords: &[F2Dot14], ppem: f32) {
+    pub(super) fn reconfigure(
+        &mut self,
+        cff: &CffFontRef<'_>,
+        coords: &[F2Dot14],
+        ppem: f32,
+        stem_darkening: bool,
+        darkening_parameters: [u16; 8],
+    ) {
         self.ppem = ppem;
+        self.stem_darkening = stem_darkening;
+        self.darkening_parameters = darkening_parameters;
         self.subfonts.clear();
-        self.subfonts.extend(
-            (0..cff.num_subfonts().min(CACHED_SUBFONTS))
-                .map(|index| HintedSubfont::new(cff, index, coords, ppem).ok()),
-        );
+        self.subfonts
+            .extend((0..cff.num_subfonts().min(CACHED_SUBFONTS)).map(|index| {
+                HintedSubfont::new(
+                    cff,
+                    index,
+                    coords,
+                    ppem,
+                    stem_darkening,
+                    darkening_parameters,
+                )
+                .ok()
+            }));
     }
 
     pub(super) fn draw(
@@ -80,7 +111,14 @@ impl PostScriptHinter {
         let hinted = match self.subfonts.get(usize::from(index)) {
             Some(hinted) => hinted.as_ref().ok_or(Error::Malformed)?,
             None => {
-                read = HintedSubfont::new(cff, index, coords, self.ppem)?;
+                read = HintedSubfont::new(
+                    cff,
+                    index,
+                    coords,
+                    self.ppem,
+                    self.stem_darkening,
+                    self.darkening_parameters,
+                )?;
                 &read
             }
         };

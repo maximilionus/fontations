@@ -11,6 +11,7 @@ use super::{
     topo::{self, Axis, Dimension},
     QuirksMode, ScaleFlags,
 };
+use crate::outline::cff::darkening_amount;
 
 /// Captures adjusted horizontal scale and outer edge positions to be used
 /// for horizontal metrics adjustments.
@@ -40,13 +41,51 @@ pub(crate) fn hint_outline(
     metrics: &UnscaledStyleMetrics,
     scale: &Scale,
     glyph_style: Option<GlyphStyle>,
+    darkening_parameters: Option<[u16; 8]>,
 ) -> HintedMetrics {
-    hint_outline_impl(outline, metrics, scale, glyph_style, None).hinted_metrics
+    hint_outline_impl(
+        outline,
+        metrics,
+        scale,
+        glyph_style,
+        darkening_parameters,
+        None,
+    )
+    .hinted_metrics
 }
 
 pub(crate) struct HintedPlan {
     pub hinted_metrics: HintedMetrics,
     pub axes: [Option<Axis>; 2],
+}
+
+/// Increases the distance between linked stem edges by FreeType's
+/// width-dependent darkening amount. Edge positions are in 26.6 pixels;
+/// curve coordinates are thousandths of a pixel.
+fn darken_linked_edges(axis: &mut Axis, parameters: [u16; 8]) {
+    let edges = axis.edges.as_mut_slice();
+    for edge_ix in 0..edges.len() {
+        let Some(link_ix) = edges[edge_ix].link_ix.map(usize::from) else {
+            continue;
+        };
+        if edge_ix >= link_ix || link_ix >= edges.len() {
+            continue;
+        }
+        let width = edges[link_ix].opos.abs_diff(edges[edge_ix].opos);
+        if width == 0 {
+            continue;
+        }
+        let width_milli = (i64::from(width) * 1000 / 64).clamp(0, i64::from(u16::MAX)) as u16;
+        let amount = darkening_amount(width_milli, parameters);
+        let half_amount = i32::from(amount) * 64 / 2000;
+        if edges[edge_ix].opos < edges[link_ix].opos {
+            edges[edge_ix].pos = edges[edge_ix].pos.saturating_sub(half_amount);
+            edges[link_ix].pos = edges[link_ix].pos.saturating_add(half_amount);
+        } else {
+            edges[edge_ix].pos = edges[edge_ix].pos.saturating_add(half_amount);
+            edges[link_ix].pos = edges[link_ix].pos.saturating_sub(half_amount);
+        }
+    }
 }
 
 pub(crate) fn hint_outline_with_recorder(
@@ -56,7 +95,7 @@ pub(crate) fn hint_outline_with_recorder(
     glyph_style: Option<GlyphStyle>,
     recorder: &mut HintsRecorder,
 ) -> HintedPlan {
-    hint_outline_impl(outline, metrics, scale, glyph_style, Some(recorder))
+    hint_outline_impl(outline, metrics, scale, glyph_style, None, Some(recorder))
 }
 
 fn hint_outline_impl(
@@ -64,6 +103,7 @@ fn hint_outline_impl(
     metrics: &UnscaledStyleMetrics,
     scale: &Scale,
     glyph_style: Option<GlyphStyle>,
+    darkening_parameters: Option<[u16; 8]>,
     mut recorder: Option<&mut HintsRecorder>,
 ) -> HintedPlan {
     let quirks = if recorder.is_some() {
@@ -138,6 +178,9 @@ fn hint_outline_impl(
             hint_top_to_bottom,
             recorder.as_deref_mut(),
         );
+        if let Some(parameters) = darkening_parameters {
+            darken_linked_edges(&mut axis, parameters);
+        }
         outline::align_edge_points(outline, &axis, group, scale);
         outline::align_strong_points(outline, &mut axis, recorder.as_deref_mut());
         outline::align_weak_points(outline, dim);
