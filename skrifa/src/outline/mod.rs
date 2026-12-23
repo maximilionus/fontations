@@ -469,7 +469,7 @@ impl<'a> OutlineGlyph<'a> {
                 })
             }
             OutlineKind::Cff(cff, glyph_id, subfont_ix) => {
-                let subfont = cff.subfont(*subfont_ix, ppem, coords)?;
+                let subfont = cff.subfont(*subfont_ix, ppem, coords, None)?;
                 let advance_width = cff.draw(&subfont, *glyph_id, coords, false, pen)?;
                 Ok(AdjustedMetrics {
                     has_overlaps: false,
@@ -524,7 +524,7 @@ impl<'a> OutlineGlyph<'a> {
                 })
             }
             OutlineKind::Cff(cff, glyph_id, subfont_ix) => {
-                let subfont = cff.subfont(*subfont_ix, ppem, coords)?;
+                let subfont = cff.subfont(*subfont_ix, ppem, coords, None)?;
                 let mut adapter = unscaled::PointsFromPath::new(sink);
                 cff.draw(&subfont, *glyph_id, coords, false, &mut adapter)?;
                 adapter.finish();

@@ -145,11 +145,16 @@ impl<'a> Outlines<'a> {
     ///
     /// The index of a subfont for a particular glyph can be retrieved with
     /// the [`subfont_index`](Self::subfont_index) method.
+    ///
+    /// `darkening` enables FreeType's `cff:no-stem-darkening` stem
+    /// darkening; `None` leaves it off, and `Some` carries the eight
+    /// piecewise-linear control points to use.
     pub fn subfont(
         &self,
         index: u32,
         size: Option<f32>,
         coords: &[F2Dot14],
+        darkening: Option<[u16; 8]>,
     ) -> Result<Subfont, Error> {
         let font_dict = self.parse_font_dict(index)?;
         let blend_state = self
@@ -211,8 +216,8 @@ impl<'a> Outlines<'a> {
         let hint_state = HintState::new(
             &private_dict.hint_params,
             hint_scale,
-            false,
-            [500, 400, 1000, 275, 1667, 275, 2333, 0],
+            darkening.is_some(),
+            darkening.unwrap_or([500, 400, 1000, 275, 1667, 275, 2333, 0]),
         );
         Ok(Subfont {
             is_cff2: self.is_cff2(),
@@ -849,6 +854,7 @@ mod tests {
                     outlines.subfont_index(expected_outline.glyph_id),
                     size,
                     &expected_outline.coords,
+                    None,
                 )
                 .unwrap();
             outlines
@@ -915,7 +921,7 @@ mod tests {
     fn implied_seac_clears_hints() {
         let font = FontRef::new(font_test_data::CHARSTRING_PATH_OPS).unwrap();
         let outlines = Outlines::from_cff(&font, 1000).unwrap();
-        let subfont = outlines.subfont(0, Some(16.0), &[]).unwrap();
+        let subfont = outlines.subfont(0, Some(16.0), &[], None).unwrap();
         let cff_data = outlines.offset_data.as_bytes();
         let charstrings = outlines.top_dict.charstrings.clone();
         let charstring_data = charstrings.get(3).unwrap();
@@ -987,7 +993,7 @@ mod tests {
         assert_eq!(sub_matrix.matrix.elements(), expected_sub_matrix);
         assert_eq!(sub_matrix.scale, 10);
         // Check the normalized combined matrix
-        let subfont = outlines.subfont(0, Some(24.0), &[]).unwrap();
+        let subfont = outlines.subfont(0, Some(24.0), &[], None).unwrap();
         let expected_combined_matrix = [65536, 0, 5604, 65536, 0, 0].map(Fixed::from_bits);
         assert_eq!(
             subfont.font_matrix.unwrap().elements(),

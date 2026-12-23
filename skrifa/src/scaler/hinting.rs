@@ -292,19 +292,19 @@ impl HintOptions {
         self
     }
 
-    pub(super) fn stem_darkening(&self) -> bool {
+    pub(crate) fn stem_darkening(&self) -> bool {
         self.stem_darkening
     }
 
-    pub(super) fn darkening_parameters(&self) -> [u16; 8] {
+    pub(crate) fn darkening_parameters(&self) -> [u16; 8] {
         self.darkening_parameters
     }
 
-    pub(super) fn autofitter_stem_darkening(&self) -> bool {
+    pub(crate) fn autofitter_stem_darkening(&self) -> bool {
         self.autofitter_stem_darkening
     }
 
-    pub(super) fn autofitter_darkening_parameters(&self) -> [u16; 8] {
+    pub(crate) fn autofitter_darkening_parameters(&self) -> [u16; 8] {
         self.autofitter_darkening_parameters
     }
 

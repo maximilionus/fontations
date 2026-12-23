@@ -10,6 +10,31 @@ use super::{
 use crate::alloc::{boxed::Box, vec::Vec};
 use raw::types::Fixed;
 
+/// Returns the stem darkening parameters requested by FreeType's
+/// `FREETYPE_PROPERTIES` environment variable, as `(autofitter, cff)`.
+///
+/// Each element is `None` when darkening is disabled for that module, and
+/// `Some` with the parameters to use when it is enabled. This mirrors how
+/// FreeType honors `autofitter:no-stem-darkening` and
+/// `cff:no-stem-darkening`, so that the legacy embedded-hinting API darkens
+/// stems the same way as the scaler API.
+#[cfg(feature = "std")]
+fn freetype_properties_darkening() -> (Option<[u16; 8]>, Option<[u16; 8]>) {
+    let options = crate::scaler::HintOptions::default();
+    let autofitter = options
+        .autofitter_stem_darkening()
+        .then(|| options.autofitter_darkening_parameters());
+    let cff = options
+        .stem_darkening()
+        .then(|| options.darkening_parameters());
+    (autofitter, cff)
+}
+
+#[cfg(not(feature = "std"))]
+fn freetype_properties_darkening() -> (Option<[u16; 8]>, Option<[u16; 8]>) {
+    (None, None)
+}
+
 /// Configuration settings for a hinting instance.
 #[derive(Clone, Default, Debug)]
 pub struct HintingOptions {
@@ -335,6 +360,9 @@ impl HintingInstance {
         let options = options.into();
         self.target = options.target;
         let engine = options.engine.resolve_auto_fallback(outlines);
+        // Honor FreeType's FREETYPE_PROPERTIES stem-darkening settings, as
+        // FreeType itself does for system fonts.
+        let (autofitter_darkening, cff_darkening) = freetype_properties_darkening();
         // Reuse memory if the font contains the same outline format
         let current_kind = core::mem::replace(&mut self.kind, HinterKind::None);
         match engine {
@@ -374,7 +402,7 @@ impl HintingInstance {
                     subfonts.clear();
                     let ppem = size.ppem();
                     for i in 0..cff.subfont_count() {
-                        subfonts.push(cff.subfont(i, ppem, &self.coords)?);
+                        subfonts.push(cff.subfont(i, ppem, &self.coords, cff_darkening)?);
                     }
                     self.kind = HinterKind::Cff(subfonts);
                 }
@@ -388,7 +416,13 @@ impl HintingInstance {
                     return Ok(());
                 };
                 let context = autohint::FontRefContext::with_outlines(font, outlines, &self.coords);
-                let instance = autohint::Instance::new(&context, self.target, styles, true);
+                let instance = autohint::Instance::new(
+                    &context,
+                    self.target,
+                    styles,
+                    true,
+                    autofitter_darkening,
+                );
                 self.kind = HinterKind::Auto(instance);
             }
             _ => {}

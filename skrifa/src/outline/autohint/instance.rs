@@ -228,12 +228,13 @@ impl Instance {
         target: Target,
         styles: Option<GlyphStyles>,
         lazy_metrics: bool,
+        darkening_parameters: Option<[u16; 8]>,
     ) -> Self {
         let styles = styles.unwrap_or_else(|| GlyphStyles::from_context(context));
         Self {
             state: Arc::new(LocatedState::new(context, styles, lazy_metrics)),
             target,
-            darkening_parameters: None,
+            darkening_parameters,
         }
     }
 
